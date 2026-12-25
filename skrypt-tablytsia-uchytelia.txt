@@ -1,0 +1,50 @@
+const PIN = "ЗМІНІТЬ-МЕНЕ"; // впишіть свій PIN-код учителя, наприклад 6 цифр
+
+/* Скрипт для Google Таблиці вчителя. Приймає результати учнів і показує їх у кабінеті вчителя. */
+const HEAD = ["Час", "Учень", "Клас", "Вид", "Код теми", "Тема", "Бал", "Максимум", "Прогрес теми, %", "Відповідь", "Ідентифікатор"];
+
+function sheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let s = ss.getSheetByName("Результати");
+  if (!s) {
+    s = ss.insertSheet("Результати");
+    s.appendRow(HEAD);
+    s.setFrozenRows(1);
+    s.getRange("B:F").setNumberFormat("@");
+    s.getRange("J:K").setNumberFormat("@");
+  }
+  return s;
+}
+function text_(v, n) {
+  const s = String(v === undefined || v === null ? "" : v).slice(0, n);
+  return /^[=+\-@]/.test(s) ? "'" + s : s; // захист від формул у відповідях
+}
+function num_(v) { return v === "" || v === null || isNaN(v) ? "" : Math.max(0, Math.min(100, Number(v))); }
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  try {
+    const d = JSON.parse(e.postData.contents);
+    if (d.type === "read") {
+      if (PIN === "ЗМІНІТЬ-МЕНЕ" || String(d.pin) !== String(PIN)) { Utilities.sleep(1000); return out_({ ok: false, error: "pin" }); }
+      const v = sheet_().getDataRange().getValues().slice(1);
+      return out_({ ok: true, rows: v.map(r => ({ name: String(r[1]), cls: String(r[2]), kind: r[3], tid: String(r[4]), title: r[5], score: r[6], max: r[7], pct: r[8], text: String(r[9]) })) });
+    }
+    if (d.type === "add") {
+      lock.waitLock(20000);
+      const s = sheet_(), last = s.getLastRow();
+      const n = Math.min(500, last - 1);
+      const seen = new Set(n > 0 ? s.getRange(last - n + 1, 11, n, 1).getValues().map(r => String(r[0])) : []);
+      const rows = (d.rows || []).slice(0, 200).filter(r => !seen.has(String(r.id))).map(r => [new Date(), text_(r.name, 60), text_(r.cls, 10), text_(r.kind, 30), text_(r.tid, 20), text_(r.title, 200), num_(r.score), num_(r.max), num_(r.pct), text_(r.text, 5000), text_(r.id, 40)]);
+      if (rows.length) s.getRange(last + 1, 1, rows.length, HEAD.length).setValues(rows);
+      return out_({ ok: true });
+    }
+    return out_({ ok: false, error: "type" });
+  } catch (err) {
+    return out_({ ok: false, error: "server" });
+  } finally {
+    try { lock.releaseLock(); } catch (x) {}
+  }
+}
+function doGet() { return ContentService.createTextOutput("Скрипт працює"); }
